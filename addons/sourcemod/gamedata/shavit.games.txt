@@ -203,10 +203,10 @@
 			// search string: "Invalid counterterrorist spawnpoint" and then look for the first function call in each iteration of the loop
 			"CGameRules::IsSpawnPointValid"
 			{
-				"windows"   "77" // should be 77 now???  Idk..
-				"windows64" "77" // yes, same as linux64 (according to vtable site)
-				"linux"     "77"
-				"linux64"   "77"
+				"windows"   "78"
+				"windows64" "78" // yes, same as linux64?
+				"linux"     "78"
+				"linux64"   "78"
 			}
 			// https://asherkin.github.io/vtable/ (you can drop a .so from your srcds into this)
 			// search string: "water" to find CBasePlayer::UpdateStepSound. At the bottom there's a vtable call to ::PlayStepSound. Grab that, divide by 4, subtract 1. Bam, UpdateStepSound...
@@ -247,34 +247,34 @@
 			//    }
 			"CCSPlayer::m_lastStandingPos"
 			{
-				"windows"   "6016"
-				"windows64" "6640"
-				"linux"     "6036" // +20 wow that's easy!
-				"linux64"   "6688" // +48 wow that's easy!
+				"windows"   "6020" // https://i.imgur.com/VbD8Yxb.png
+				"windows64" ""
+				"linux"     "6044" // https://i.imgur.com/7L0669k.png
+				"linux64"   ""
 			}
 			// find CCSPlayer::CanGrabLadder via 4096.0f or symbols on linux...
 			"CCSPlayer::m_ladderSurpressionTimer"
 			{
-				"windows"   "6032"
-				"windows64" "6668"
-				"linux"     "6052" // +20 wow that's easy!
-				"linux64"   "6716" // +48 wow that's easy!
+				"windows"   "6044" // https://i.imgur.com/Ns4VLF2.png
+				"windows64" ""
+				"linux"     "6068" // https://i.imgur.com/PVSFajW.png
+				"linux64"   ""
 			}
 			// find CCSPlayer::CanGrabLadder via 4096.0f or symbols on linux...
 			"CCSPlayer::m_lastLadderNormal"
 			{
-				"windows"   "6044"
-				"windows64" "6672"
-				"linux"     "6064" // +20 wow that's easy!
-				"linux64"   "6720" // +48 wow that's easy!
+				"windows"   "6048" // https://i.imgur.com/aaf3XsO.png
+				"windows64" ""
+				"linux"     "6072" // https://i.imgur.com/RoWnvud.png
+				"linux64"   ""
 			}
 			// find CCSPlayer::CanGrabLadder via 4096.0f or symbols on linux...
 			"CCSPlayer::m_lastLadderPos"
 			{
-				"windows"   "6056"
-				"windows64" "6684"
-				"linux"     "6076" // +20 wow that's easy!
-				"linux64"   "6732" // +48 wow that's easy!
+				"windows"   "6064" // https://i.imgur.com/datmXsU.png
+				"windows64" ""
+				"linux"     "6084" // https://i.imgur.com/Cc2EklS.png
+				"linux64"   ""
 			}
 			// TODO
 			"GetClusterForOrigin"
@@ -351,19 +351,19 @@
 			// make a signature at "mov dword ptr[eax+some_offset], 3F800000h"
 			"CBasePlayer->m_surfaceFriction"
 			{
-				"windows"	"\xC7\x80\x2A\x2A\x2A\x2A\x00\x00\x80\x3F\x8B\x07"
-				"windows64" "\xC7\x80\x2A\x2A\x2A\x2A\x00\x00\x80\x3F\x48\x8B\x01"
-				"linux"	    "\xC7\x80\x2A\x2A\x2A\x2A\x00\x00\x80\x3F\x8B\x03"
-				"linux64"   "\xC7\x80\x2A\x2A\x2A\x2A\x00\x00\x80\x3F\x48\x8B\x07"
+				"windows"	"\xC7\x80\x2A\x2A\x2A\x2A\x00\x00\x80\x3F\x8B\x07" // https://i.imgur.com/qEcnexL.png
+				"windows64" ""
+				"linux"	    "\xC7\x80\x2A\x2A\x2A\x2A\x00\x00\x80\x3F\x8B\x06" // https://i.imgur.com/GhpMC6d.png
+				"linux64"   ""
 			}
 			// search "sv_maxusrcmdprocessticks_warning at server" to find CPlayerMove::RunCommand
 			// then sig the the `mov REG1,dword ptr [REG2 + OFFSET_TO_BUTTON_DISABLED_HERE]`
 			"CBasePlayer->m_afButtonDisabled"
 			{
-				"windows"   "\x8B\x87\x2A\x2A\x2A\x2A\xF7\xD0\x23\xC1"
-				"windows64" "\x8B\x87\x2A\x2A\x2A\x2A\xF7\xD0"
-				"linux"     "\x8B\x93\x2A\x2A\x2A\x2A\xF7\xD2"
-				"linux64"   "\x8B\x83\x2A\x2A\x2A\x2A\xF7\xD0\x21\xD0"
+				"windows"   "\x8B\x87\x2A\x2A\x2A\x2A\xF7\xD0\x23\xC1" // https://i.imgur.com/bydDjjv.png
+				"windows64" ""
+				"linux"     "\x8B\x87\x2A\x2A\x2A\x2A\xF7\xD0\x21\xC8" // https://i.imgur.com/YP3P0R6.png
+				"linux64"   ""
 			}
 		}
 	}
