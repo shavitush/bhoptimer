@@ -303,7 +303,7 @@
 			// search string: "-nobots" (and then look for the function that also references "fill" and "match" (or just the function with 0 or 1 parameters...))
 			"BotManager::MaintainBotQuota"
 			{
-				"windows"   "\x55\x8B\xEC\x83\xEC\x14\xFF\x15"
+				"windows"   "\x55\x8B\xEC\x83\xEC\x1C\xFF\x15"
 				"windows64" "\x48\x83\xEC\x78\xFF\x15"
 				"linux"     "@_ZN13CCSBotManager16MaintainBotQuotaEv"
 				"linux64"   "@_ZN13CCSBotManager16MaintainBotQuotaEv"
