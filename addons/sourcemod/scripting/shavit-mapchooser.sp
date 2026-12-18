@@ -266,6 +266,7 @@ public void OnPluginStart()
 	RegAdminCmd("sm_smcdebug", Command_Debug, ADMFLAG_RCON);
 
 	AddCommandListener(Command_MapButFaster, "sm_map");
+	HookEvent("player_team", Event_RTVPlayerTeam, EventHookMode_Post);
 
 	gB_Rankings = LibraryExists("shavit-rankings");
 
@@ -298,6 +299,7 @@ public void OnLibraryRemoved(const char[] name)
 
 public void OnMapStart()
 {
+	ResetMapVoteState();
 	GetCurrentMap(g_cMapName, sizeof(g_cMapName));
 
 	SetNextMap(g_cMapName);
@@ -308,13 +310,13 @@ public void OnMapStart()
 
 	g_iExtendCount = 0;
 
-	g_bMapVoteFinished = false;
-	g_bMapVoteStarted = false;
-
 	g_aNominateList.Clear();
 	for(int i = 1; i <= MaxClients; ++i)
 	{
 		g_cNominatedMap[i][0] = '\0';
+		g_fSpecTimerStart[i] = 0.0;
+		g_fLastRtvTime[i] = 0.0;
+		g_bVoteDelayed[i] = false;
 	}
 	ClearRTV();
 
@@ -334,7 +336,7 @@ public void OnConfigsExecuted()
 public void OnMapEnd()
 {
 	gB_ConfigsExecuted = false;
-	g_bWaitingForChange = false;
+	ResetMapVoteState();
 
 	if(g_cvMapVoteBlockMapInterval.IntValue > 0)
 	{
@@ -348,9 +350,6 @@ public void OnMapEnd()
 	g_iExtendCount = 0;
 	g_bWaitingForTiers = false;
 	g_bTiersAssigned = false;
-
-	g_bMapVoteFinished = false;
-	g_bMapVoteStarted = false;
 
 	g_aNominateList.Clear();
 	for(int i = 1; i <= MaxClients; i++)
@@ -445,40 +444,36 @@ public void OnConVarChanged(ConVar convar, const char[] oldValue, const char[] n
 	}
 }
 
+public void Event_RTVPlayerTeam(Event event, const char[] name, bool dontBroadcast)
+{
+	int client = GetClientOfUserId(event.GetInt("userid"));
+	if (client > 0)
+	{
+		// Record transitions even if a player switches teams between timer ticks.
+		g_fSpecTimerStart[client] = (event.GetInt("team") <= CS_TEAM_SPECTATOR) ? GetEngineTime() : 0.0;
+	}
+}
+
 public Action Timer_SpecCooldown(Handle timer)
 {
-	if (g_cvRTVAllowSpectators.BoolValue)
-	{
-		return Plugin_Continue;
-	}
-
-	float cooldown = g_cvRTVSpectatorCooldown.FloatValue;
-	float now = GetEngineTime();
-
 	for (int i = 1; i <= MaxClients; i++)
 	{
-		if (!IsClientConnected(i) || !IsClientInGame(i) || GetClientTeam(i) > CS_TEAM_SPECTATOR)
-		{
-			g_fSpecTimerStart[i] = 0.0;
-			continue;
-		}
-
-		if (!g_fSpecTimerStart[i])
-		{
-			g_fSpecTimerStart[i] = now;
-		}
-
-		if (g_bRockTheVote[i] && (now - g_fSpecTimerStart[i]) >= cooldown)
+		bool eligible = IsRTVClientEligible(i);
+		if (g_bRockTheVote[i] && !eligible)
 		{
 			UnRTVClient(i);
-			int needed = CheckRTV();
+			int total, needed, rtvcount;
+			GetRTVStuff(total, needed, rtvcount);
 
-			if(needed > 0)
+			if(needed > 0 && IsClientInGame(i) && !IsMapVotePending() && !g_bWaitingForChange)
 			{
 				PrintToChatAll("%s%N no longer wants to rock the vote! (%i more votes needed)", g_cPrefix, i, needed);
 			}
 		}
 	}
+
+	// A nonvoter becoming ineligible can lower the threshold too.
+	CheckRTV();
 
 	return Plugin_Continue;
 }
@@ -490,7 +485,7 @@ public Action Timer_OnMapTimeLeftChanged(Handle Timer)
 	int timeleft;
 	if (GetMapTimeLeft(timeleft) && g_cvDisplayTimeRemaining.BoolValue)
 	{
-		if(!g_bMapVoteStarted && !g_bMapVoteFinished)
+		if(!IsMapVotePending() && !g_bMapVoteFinished)
 		{
 			int mapvoteTime = timeleft - RoundFloat(g_cvMapVoteStartTime.FloatValue * 60.0) + 3;
 			switch(mapvoteTime)
@@ -514,7 +509,7 @@ public Action Timer_OnMapTimeLeftChanged(Handle Timer)
 		}
 	}
 
-	if(g_aMapList.Length && !g_bMapVoteStarted && !g_bMapVoteFinished)
+	if(g_aMapList.Length && !IsMapVotePending() && !g_bMapVoteFinished)
 	{
 		CheckTimeLeft();
 	}
@@ -645,20 +640,24 @@ public void OnClientSayCommand_Post(int client, const char[] command, const char
 
 void InitiateMapVote(MapChange when)
 {
+	if (!gB_ConfigsExecuted || IsMapVotePending() || g_bMapVoteFinished || g_bWaitingForChange || !g_aMapList.Length)
+	{
+		return;
+	}
+
 	g_ChangeTime = when;
-	g_bMapVoteStarted = true;
 
 	if (IsVoteInProgress())
 	{
 		// Can't start a vote, try again in 5 seconds.
-		//g_RetryTimer = CreateTimer(5.0, Timer_StartMapVote, _, TIMER_FLAG_NO_MAPCHANGE);
-
 		DataPack data;
 		g_hRetryTimer = CreateDataTimer(5.0, Timer_StartMapVote, data, TIMER_FLAG_NO_MAPCHANGE);
 		data.WriteCell(when);
 		data.Reset();
 		return;
 	}
+
+	g_bMapVoteStarted = true;
 
 	// create menu
 	Menu menu = new Menu(Handler_MapVoteMenu, MENU_ACTIONS_ALL);
@@ -881,12 +880,13 @@ public void Handler_MapVoteFinished(Menu menu, int num_votes, int num_clients, c
 
 public Action Timer_StartMapVote(Handle timer, DataPack data)
 {
-	if (timer == g_hRetryTimer)
+	if (timer != g_hRetryTimer)
 	{
-		g_hRetryTimer = null;
+		return Plugin_Stop;
 	}
+	g_hRetryTimer = null;
 
-	if (!g_aMapList.Length || g_bMapVoteFinished || g_bMapVoteStarted)
+	if (!gB_ConfigsExecuted)
 	{
 		return Plugin_Stop;
 	}
@@ -963,6 +963,7 @@ public void Handler_VoteFinishedGeneric(Menu menu, int num_votes, int num_client
 
 		// We extended, so we'll have to vote again.
 		g_bMapVoteStarted = false;
+		g_bMapVoteFinished = false;
 		g_fLastMapvoteTime = GetEngineTime();
 
 		ClearRTV();
@@ -985,6 +986,7 @@ public void Handler_VoteFinishedGeneric(Menu menu, int num_votes, int num_client
 		LogAction(-1, -1, "Voting for next map has restarted. Reroll complete.");
 
 		g_bMapVoteStarted = false;
+		g_bMapVoteFinished = false;
 		g_fLastMapvoteTime = GetEngineTime();
 		ClearRTV();
 
@@ -1134,6 +1136,12 @@ public int Handler_MapVoteMenu(Menu menu, MenuAction action, int param1, int par
 			}
 
 			g_bMapVoteStarted = false;
+			if (!g_bMapVoteFinished)
+			{
+				// A cancelled/empty vote must not immediately restart from old RTVs.
+				g_fLastMapvoteTime = GetEngineTime();
+				ClearRTV();
+			}
 		}
 	}
 
@@ -1438,6 +1446,48 @@ bool IsRTVEnabled()
 	return false;
 }
 
+bool IsMapVotePending()
+{
+	return g_bMapVoteStarted || g_hRetryTimer != null;
+}
+
+void ResetMapVoteState()
+{
+	delete g_hRetryTimer;
+	g_bMapVoteStarted = false;
+	g_bMapVoteFinished = false;
+	g_bWaitingForChange = false;
+	g_ChangeTime = MapChange_MapEnd;
+}
+
+bool IsRTVClientEligible(int client)
+{
+	if (client < 1 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
+	{
+		return false;
+	}
+
+	if (GetClientTeam(client) <= CS_TEAM_SPECTATOR)
+	{
+		if (g_fSpecTimerStart[client] == 0.0)
+		{
+			g_fSpecTimerStart[client] = GetEngineTime();
+		}
+
+		if (!g_cvRTVAllowSpectators.BoolValue &&
+			GetEngineTime() - g_fSpecTimerStart[client] >= g_cvRTVSpectatorCooldown.FloatValue)
+		{
+			return false;
+		}
+	}
+	else
+	{
+		g_fSpecTimerStart[client] = 0.0;
+	}
+
+	return g_cvRTVMinimumPoints.IntValue == -1 || Shavit_GetPoints(client) > g_cvRTVMinimumPoints.FloatValue;
+}
+
 void ClearRTV()
 {
 	for(int i = 1; i <= MaxClients; i++)
@@ -1464,9 +1514,9 @@ public Action Timer_ChangeMap(Handle timer, DataPack data)
 /* Commands */
 public Action Command_ForceMapVote(int client, int args)
 {
-	if(g_bMapVoteStarted || g_bMapVoteFinished)
+	if(IsMapVotePending() || g_bMapVoteFinished)
 	{
-		ReplyToCommand(client, "%sMap vote already %s", g_cPrefix, (g_bMapVoteStarted) ? "initiated" : "finished");
+		ReplyToCommand(client, "%sMap vote already %s", g_cPrefix, IsMapVotePending() ? "initiated" : "finished");
 	}
 	else
 	{
@@ -1485,9 +1535,9 @@ public Action Command_ReloadMaplist(int client, int args)
 
 public Action Command_Nominate(int client, int args)
 {
-	if (g_bMapVoteStarted || g_bMapVoteFinished)
+	if (IsMapVotePending() || g_bMapVoteFinished)
 	{
-		ReplyToCommand(client, "%sMap vote already %s", g_cPrefix, (g_bMapVoteStarted) ? "initiated" : "finished");
+		ReplyToCommand(client, "%sMap vote already %s", g_cPrefix, IsMapVotePending() ? "initiated" : "finished");
 		return Plugin_Handled;
 	}
 
@@ -1511,9 +1561,9 @@ public Action Command_Nominate(int client, int args)
 
 public Action Command_Nominate_Internal(int client, char mapname[PLATFORM_MAX_PATH])
 {
-	if (g_bMapVoteStarted || g_bMapVoteFinished)
+	if (IsMapVotePending() || g_bMapVoteFinished)
 	{
-		ReplyToCommand(client, "%sMap vote already %s", g_cPrefix, (g_bMapVoteStarted) ? "initiated" : "finished");
+		ReplyToCommand(client, "%sMap vote already %s", g_cPrefix, IsMapVotePending() ? "initiated" : "finished");
 		return Plugin_Handled;
 	}
 
@@ -1555,9 +1605,9 @@ public Action Command_Nominate_Internal(int client, char mapname[PLATFORM_MAX_PA
 
 public Action Command_UnNominate(int client, int args)
 {
-	if (g_bMapVoteStarted || g_bMapVoteFinished)
+	if (IsMapVotePending() || g_bMapVoteFinished)
 	{
-		ReplyToCommand(client, "%sMap vote already %s", g_cPrefix, (g_bMapVoteStarted) ? "initiated" : "finished");
+		ReplyToCommand(client, "%sMap vote already %s", g_cPrefix, IsMapVotePending() ? "initiated" : "finished");
 		return Plugin_Handled;
 	}
 
@@ -1901,35 +1951,42 @@ void Nominate(int client, const char mapname[PLATFORM_MAX_PATH])
 
 public Action Command_RockTheVote(int client, int args)
 {
-	if(!IsRTVEnabled())
+	if (client < 1 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
+	{
+		return Plugin_Handled;
+	}
+
+	if (g_bWaitingForChange)
+	{
+		ReplyToCommand(client, "%sThe map is already changing", g_cPrefix);
+	}
+	else if(!gB_ConfigsExecuted || !IsRTVEnabled())
 	{
 		ReplyToCommand(client, "%s%t", g_cPrefix, "RTV Not Allowed");
 	}
-	else if(g_bMapVoteStarted)
+	else if(IsMapVotePending())
 	{
 		ReplyToCommand(client, "%s%t", g_cPrefix, "RTV Started");
 	}
+	else if(!IsRTVClientEligible(client))
+	{
+		ReplyToCommand(client, "%sYou are not currently eligible to RTV", g_cPrefix);
+	}
 	else if(g_bRockTheVote[client])
 	{
-		int needed, rtvcount, total;
+		int total, needed, rtvcount;
 		GetRTVStuff(total, needed, rtvcount);
-		ReplyToCommand(client, "%sYou have already RTVed, if you want to un-RTV use the command sm_unrtv (%i more %s needed)", g_cPrefix, needed, (needed == 1) ? "vote" : "votes");
-	}
-	else if(g_cvRTVMinimumPoints.IntValue != -1 && Shavit_GetPoints(client) <= g_cvRTVMinimumPoints.FloatValue)
-	{
-		ReplyToCommand(client, "%sYou must be a higher rank to RTV!", g_cPrefix);
+		if (needed == 0)
+		{
+			CheckRTV(client);
+		}
+		else
+		{
+			ReplyToCommand(client, "%sYou have already RTVed, if you want to un-RTV use the command sm_unrtv (%i more %s needed)", g_cPrefix, needed, (needed == 1) ? "vote" : "votes");
+		}
 	}
 	else
 	{
-		if (GetClientTeam(client) == CS_TEAM_SPECTATOR && !g_cvRTVAllowSpectators.BoolValue)
-		{
-			if ((GetEngineTime() - g_fSpecTimerStart[client]) >= g_cvRTVSpectatorCooldown.FloatValue)
-			{
-				ReplyToCommand(client, "%sSpectators have been blocked from RTVing", g_cPrefix);
-				return Plugin_Handled;
-			}
-		}
-
 		if (g_fLastRtvTime[client] && (GetEngineTime() - g_fLastRtvTime[client]) < g_cvAntiSpam.FloatValue)
 		{
 			ReplyToCommand(client, "%sStop spamming", g_cPrefix);
@@ -1950,11 +2007,13 @@ public Action Command_RockTheVote(int client, int args)
 
 int CheckRTV(int client = 0)
 {
-	if (g_bWaitingForChange)
-		return 0;
-
 	int needed, rtvcount, total;
 	GetRTVStuff(total, needed, rtvcount);
+	if (!gB_ConfigsExecuted || !IsRTVEnabled() || IsMapVotePending() || g_bWaitingForChange)
+	{
+		return needed;
+	}
+
 	char name[MAX_NAME_LENGTH];
 
 	if(client != 0)
@@ -1986,7 +2045,7 @@ int CheckRTV(int client = 0)
 
 			StartMapChange(MapChangeDelay(), map, "rtv after map vote");
 		}
-		else
+		else if (g_aMapList.Length)
 		{
 			if(client != 0)
 			{
@@ -1999,6 +2058,10 @@ int CheckRTV(int client = 0)
 
 			InitiateMapVote(MapChange_Instant);
 		}
+		else if (client != 0)
+		{
+			ReplyToCommand(client, "%sNo maps are available for a map vote", g_cPrefix);
+		}
 	}
 
 	return needed;
@@ -2010,9 +2073,9 @@ public Action Command_UnRockTheVote(int client, int args)
 	{
 		ReplyToCommand(client, "%sRTV has not been enabled yet", g_cPrefix);
 	}
-	else if(g_bMapVoteStarted || (g_bMapVoteFinished && g_ChangeTime != MapChange_MapEnd))
+	else if(IsMapVotePending() || (g_bMapVoteFinished && g_ChangeTime != MapChange_MapEnd))
 	{
-		ReplyToCommand(client, "%sMap vote already %s", g_cPrefix, (g_bMapVoteStarted) ? "initiated" : "finished");
+		ReplyToCommand(client, "%sMap vote already %s", g_cPrefix, IsMapVotePending() ? "initiated" : "finished");
 	}
 	else if(g_bRockTheVote[client])
 	{
@@ -2371,23 +2434,13 @@ stock void RemoveString(ArrayList array, const char[] target)
 
 void GetRTVStuff(int& total_needed, int& remaining_needed, int& rtvcount)
 {
-	float now = GetEngineTime();
+	total_needed = 0;
+	rtvcount = 0;
 
 	for(int i = 1; i <= MaxClients; i++)
 	{
-		if(IsClientInGame(i) && !IsFakeClient(i))
+		if(IsRTVClientEligible(i))
 		{
-			// dont count players that can't vote
-			if(!g_cvRTVAllowSpectators.BoolValue && IsClientObserver(i) && (now - g_fSpecTimerStart[i]) >= g_cvRTVSpectatorCooldown.FloatValue)
-			{
-				continue;
-			}
-
-			if(g_cvRTVMinimumPoints.IntValue != -1 && Shavit_GetPoints(i) <= g_cvRTVMinimumPoints.FloatValue)
-			{
-				continue;
-			}
-
 			total_needed++;
 
 			if(g_bRockTheVote[i])
@@ -2406,6 +2459,10 @@ void GetRTVStuff(int& total_needed, int& remaining_needed, int& rtvcount)
 	}
 
 	remaining_needed = total_needed - rtvcount;
+	if (remaining_needed < 0)
+	{
+		remaining_needed = 0;
+	}
 }
 
 void DebugPrint(const char[] message, any ...)
