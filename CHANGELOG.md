@@ -9,7 +9,7 @@ Note: Dates are UTC+0.
 
 
 # v4.0.3 - CS:S gamedata update - 2026-12-20 - rtldg
-[`v4.0.2...v4.0.3`](https://github.com/shavitush/bhoptimer/compare/v4.0.1...v4.0.2)
+[`v4.0.2...v4.0.3`](https://github.com/shavitush/bhoptimer/compare/v4.0.2...v4.0.3)
 - Gamedata updates for CS:S after the 2026-12-16 update https://github.com/shavitush/bhoptimer/commit/5bf324b3a702ecc7abda004365f3b047cb4d72c5 https://github.com/shavitush/bhoptimer/commit/c0136befe95e150d38c2c861fa4be8336e5ed514
 
 
