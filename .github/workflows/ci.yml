@@ -62,23 +62,3 @@ jobs:
             README.md
           retention-days: 90
           compression-level: 9
-
-  release:
-    name: Release
-    if: github.ref_type == 'tag'
-    needs: compile
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v8
-
-      - name: Archive artifacts
-        shell: bash
-        run: find * -maxdepth 0 -type d -exec zip -rq {}.zip {} \;
-
-      - uses: ncipollo/release-action@v1
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          draft: true
-          name: ${{ github.ref_name }}
-          artifacts: "*.zip"
